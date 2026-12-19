@@ -7,11 +7,13 @@ interface AppState {
   avatars: Avatar[];
   sessions: LiveSessionRecord[];
   selectedAvatarId: string | null;
+  customViduApiKey: string;
 
   addAvatar: (input: CreateAvatarInput) => Avatar;
   updateAvatar: (id: string, updates: Partial<CreateAvatarInput>) => void;
   deleteAvatar: (id: string) => void;
   setSelectedAvatarId: (id: string | null) => void;
+  setCustomViduApiKey: (key: string) => void;
 
   addSession: (session: LiveSessionRecord) => void;
   updateSession: (id: string, updates: Partial<LiveSessionRecord>) => void;
@@ -24,6 +26,9 @@ export const useAppStore = create<AppState>()(
       avatars: [],
       sessions: [],
       selectedAvatarId: null,
+      customViduApiKey: '',
+
+      setCustomViduApiKey: (key) => set({ customViduApiKey: key.trim() }),
 
       addAvatar: (input) => {
         const now = new Date().toISOString();

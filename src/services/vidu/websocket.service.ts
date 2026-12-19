@@ -1,3 +1,4 @@
+import { useAppStore } from '@/store/app-store';
 import {
   ViduWsMessageType,
   type ViduConnInitAckPayload,
@@ -82,7 +83,9 @@ export class ViduWebSocketService {
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const secretParam = clientSecret ? `&client_secret=${encodeURIComponent(clientSecret)}` : '';
-    const wsUrl = `${protocol}//${window.location.host}/ws/vidu?live_id=${encodeURIComponent(liveId)}&mode=${mode}${secretParam}`;
+    const customKey = useAppStore.getState().customViduApiKey?.trim();
+    const apiKeyParam = customKey ? `&api_key=${encodeURIComponent(customKey)}` : '';
+    const wsUrl = `${protocol}//${window.location.host}/ws/vidu?live_id=${encodeURIComponent(liveId)}&mode=${mode}${secretParam}${apiKeyParam}`;
 
     return new Promise<void>((resolve, reject) => {
       let settled = false;

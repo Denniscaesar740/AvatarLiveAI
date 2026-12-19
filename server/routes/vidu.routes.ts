@@ -42,7 +42,8 @@ viduRouter.post('/create-session', async (req, res) => {
   }
 
   try {
-    const session = await createLiveSession(parsed.data);
+    const apiKeyOverride = req.header('x-vidu-api-key')?.trim();
+    const session = await createLiveSession(parsed.data, apiKeyOverride);
     res.status(200).json(session);
   } catch (err) {
     if (err instanceof ViduApiError) {
@@ -82,7 +83,8 @@ viduRouter.post('/create-editing-stream', async (req, res) => {
   }
 
   try {
-    const session = await createEditingStreamSession(parsed.data);
+    const apiKeyOverride = req.header('x-vidu-api-key')?.trim();
+    const session = await createEditingStreamSession(parsed.data, apiKeyOverride);
     res.status(200).json(session);
   } catch (err) {
     if (err instanceof ViduApiError) {
@@ -111,7 +113,8 @@ viduRouter.get('/query-session/:liveId', async (req, res) => {
   }
 
   try {
-    const result = await queryLiveSession(liveId);
+    const apiKeyOverride = req.header('x-vidu-api-key')?.trim();
+    const result = await queryLiveSession(liveId, apiKeyOverride);
     res.status(200).json(result);
   } catch (err) {
     if (err instanceof ViduApiError) {
@@ -134,7 +137,8 @@ viduRouter.get('/query-recording/:liveId', async (req, res) => {
   }
 
   try {
-    const result = await queryRecording(liveId);
+    const apiKeyOverride = req.header('x-vidu-api-key')?.trim();
+    const result = await queryRecording(liveId, apiKeyOverride);
     res.status(200).json(result);
   } catch (err) {
     if (err instanceof ViduApiError) {

@@ -35,10 +35,11 @@ export interface CreateLiveSessionParams {
   enableRecording?: boolean;
 }
 
-function getAuthHeaders(): Record<string, string> {
-  if (!isViduConfigured()) {
+function getAuthHeaders(apiKeyOverride?: string): Record<string, string> {
+  const effectiveKey = apiKeyOverride?.trim() || env.VIDU_API_KEY.trim();
+  if (!effectiveKey) {
     throw new ViduApiError(
-      'VIDU_API_KEY is not configured on the server. Add your Vidu API key to .env.',
+      'VIDU_API_KEY is not configured on the server. Add your Vidu API key to .env or in Settings.',
       503,
       'VIDU_API_KEY_MISSING',
       false
@@ -46,7 +47,7 @@ function getAuthHeaders(): Record<string, string> {
   }
 
   return {
-    Authorization: `Token ${env.VIDU_API_KEY.trim()}`,
+    Authorization: `Token ${effectiveKey}`,
     'Content-Type': 'application/json',
   };
 }
@@ -142,7 +143,8 @@ async function resolveImageUriForVidu(imageUri: string): Promise<string> {
 }
 
 export async function createLiveSession(
-  params: CreateLiveSessionParams
+  params: CreateLiveSessionParams,
+  apiKeyOverride?: string
 ): Promise<ViduCreateSessionResponse> {
   if (env.VIDU_MOCK_MODE) {
     logger.warn('vidu.service', 'Running in VIDU_MOCK_MODE — returning mocked session');
@@ -197,7 +199,7 @@ export async function createLiveSession(
   try {
     const response = await fetch(url, {
       method: 'POST',
-      headers: getAuthHeaders(),
+      headers: getAuthHeaders(apiKeyOverride),
       body: JSON.stringify(requestBody),
       signal: controller.signal,
     });
@@ -270,7 +272,8 @@ export interface CreateEditingStreamParams {
 }
 
 export async function createEditingStreamSession(
-  params: CreateEditingStreamParams
+  params: CreateEditingStreamParams,
+  apiKeyOverride?: string
 ): Promise<ViduCreateEditingStreamResponse> {
   const resolvedImages = await Promise.all(
     params.images.map((img) => resolveImageUriForVidu(img))
@@ -298,7 +301,7 @@ export async function createEditingStreamSession(
   try {
     const response = await fetch(url, {
       method: 'POST',
-      headers: getAuthHeaders(),
+      headers: getAuthHeaders(apiKeyOverride),
       body: JSON.stringify(requestBody),
       signal: controller.signal,
     });
@@ -350,7 +353,10 @@ export async function createEditingStreamSession(
   }
 }
 
-export async function queryLiveSession(liveId: string): Promise<ViduQuerySessionResponse> {
+export async function queryLiveSession(
+  liveId: string,
+  apiKeyOverride?: string
+): Promise<ViduQuerySessionResponse> {
   if (env.VIDU_MOCK_MODE) {
     return {
       live: {
@@ -366,7 +372,7 @@ export async function queryLiveSession(liveId: string): Promise<ViduQuerySession
   const url = `${env.VIDU_BASE_URL.replace(/\/$/, '')}/live/v1/lives/${encodeURIComponent(liveId)}`;
   const response = await fetch(url, {
     method: 'GET',
-    headers: getAuthHeaders(),
+    headers: getAuthHeaders(apiKeyOverride),
   });
 
   const rawText = await response.text();
@@ -377,7 +383,10 @@ export async function queryLiveSession(liveId: string): Promise<ViduQuerySession
   return JSON.parse(rawText) as ViduQuerySessionResponse;
 }
 
-export async function queryRecording(liveId: string): Promise<ViduRecordingResponse> {
+export async function queryRecording(
+  liveId: string,
+  apiKeyOverride?: string
+): Promise<ViduRecordingResponse> {
   if (env.VIDU_MOCK_MODE) {
     return {
       available: false,
@@ -388,7 +397,7 @@ export async function queryRecording(liveId: string): Promise<ViduRecordingRespo
   const url = `${env.VIDU_BASE_URL.replace(/\/$/, '')}/live/v1/lives/${encodeURIComponent(liveId)}/recording`;
   const response = await fetch(url, {
     method: 'GET',
-    headers: getAuthHeaders(),
+    headers: getAuthHeaders(apiKeyOverride),
   });
 
   if (response.status === 404) {

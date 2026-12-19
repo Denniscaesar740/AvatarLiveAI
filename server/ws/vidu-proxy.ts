@@ -11,6 +11,7 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
     const liveId = reqUrl.searchParams.get('live_id')?.trim();
     const mode = reqUrl.searchParams.get('mode')?.trim() || 'avatar';
     const clientSecret = reqUrl.searchParams.get('client_secret')?.trim();
+    const apiKeyOverride = reqUrl.searchParams.get('api_key')?.trim();
 
     if (!liveId) {
       clientWs.close(1008, 'Missing live_id query parameter');
@@ -46,7 +47,8 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
       return;
     }
 
-    if (!isViduConfigured()) {
+    const effectiveApiKey = apiKeyOverride || (isViduConfigured() ? env.VIDU_API_KEY.trim() : '');
+    if (!effectiveApiKey) {
       clientWs.close(1011, 'VIDU_API_KEY is not configured on the server');
       return;
     }
@@ -61,7 +63,7 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
 
     const upstreamWs = new WebSocket(upstreamUrl, {
       headers: {
-        Authorization: `Token ${env.VIDU_API_KEY.trim()}`,
+        Authorization: `Token ${effectiveApiKey}`,
       },
     });
 
