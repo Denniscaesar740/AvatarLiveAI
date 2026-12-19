@@ -1,0 +1,62 @@
+import http from 'node:http';
+import express from 'express';
+import cors from 'cors';
+import { env, logger } from './config/env.ts';
+import { viduRouter } from './routes/vidu.routes.ts';
+import { uploadRouter } from './routes/upload.routes.ts';
+import { ensureUploadsDir, UPLOADS_DIR } from './services/storage.service.ts';
+import { attachViduWebSocketProxy } from './ws/vidu-proxy.ts';
+
+export async function createAppServer() {
+  await ensureUploadsDir();
+
+  const app = express();
+  app.use(cors());
+  app.use(express.json({ limit: '25mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ ok: true, service: 'avatar-live-ai-server' });
+  });
+
+  app.use('/uploads', express.static(UPLOADS_DIR));
+  app.use('/api/vidu', viduRouter);
+  app.use('/api/upload', uploadRouter);
+
+  app.use(
+    (
+      err: Error,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      logger.error('server', 'Unhandled error', { error: err.message });
+      res.status(400).json({ error: err.message || 'Request error' });
+    }
+  );
+
+  const server = http.createServer(app);
+  attachViduWebSocketProxy(server);
+
+  return { app, server };
+}
+
+const isDirectRun =
+  typeof process !== 'undefined' &&
+  process.argv[1] &&
+  import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop() || '');
+
+if (isDirectRun) {
+  createAppServer()
+    .then(({ server }) => {
+      server.listen(env.PORT, () => {
+        logger.info('server', `Backend listening on http://localhost:${env.PORT}`, {
+          viduBaseUrl: env.VIDU_BASE_URL,
+          mockMode: Boolean(env.VIDU_MOCK_MODE),
+        });
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to start server:', err);
+      process.exit(1);
+    });
+}
