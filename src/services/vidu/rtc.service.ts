@@ -518,6 +518,11 @@ export class ViduRtcService {
       const engineAny = this.engine as unknown as Record<string, (...args: unknown[]) => unknown>;
       if (typeof engineAny.muteLocalMic === 'function') {
         await engineAny.muteLocalMic(muted);
+      } else if (typeof engineAny.setAudioMuted === 'function') {
+        engineAny.setAudioMuted(muted);
+      }
+      if (typeof engineAny.publishLocalAudioStream === 'function') {
+        await engineAny.publishLocalAudioStream(!muted);
       }
     }
   }

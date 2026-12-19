@@ -284,6 +284,9 @@ export function CharacterReplacementPage() {
         audioDeviceId: selectedAudioId || undefined,
         videoDeviceId: selectedVideoId || undefined,
       });
+      if (isMuted) {
+        await rtc.setMuted(true);
+      }
       await refreshDevices();
       setPhase('connected');
     } catch (err) {
@@ -320,6 +323,11 @@ export function CharacterReplacementPage() {
 
   const toggleMute = async () => {
     const next = !isMuted;
+    if (previewStreamRef.current) {
+      for (const track of previewStreamRef.current.getAudioTracks()) {
+        track.enabled = !next;
+      }
+    }
     await rtcRef.current?.setMuted(next);
     setIsMuted(next);
   };
@@ -672,7 +680,7 @@ export function CharacterReplacementPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={!isLive}
+                  disabled={isBusy}
                   onClick={() => void toggleMute()}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border cursor-pointer disabled:opacity-40 ${isMuted
                     ? 'bg-red-500/15 border-red-500/30 text-red-300'
