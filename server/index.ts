@@ -1,4 +1,6 @@
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import { env, logger } from './config/env.ts';
@@ -21,6 +23,19 @@ export async function createAppServer() {
   app.use('/uploads', express.static(UPLOADS_DIR));
   app.use('/api/vidu', viduRouter);
   app.use('/api/upload', uploadRouter);
+
+  // Serve built Vite frontend in production
+  const distDir = path.resolve(process.cwd(), 'dist');
+  if (fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/') || req.path.startsWith('/ws/') || req.path.startsWith('/uploads/')) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
 
   app.use(
     (
