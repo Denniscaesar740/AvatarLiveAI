@@ -6,6 +6,8 @@ import {
   getDiagnostics,
   queryLiveSession,
   queryRecording,
+  recaptionEditingPrompt,
+  resolveEditingImages,
   ViduApiError,
 } from '../services/vidu.service.ts';
 import { logger } from '../config/env.ts';
@@ -64,11 +66,85 @@ viduRouter.post('/create-session', async (req, res) => {
   }
 });
 
+const editingImagesSchema = z.array(z.string().trim().min(1)).max(2).default([]);
+const editingModerationSchema = z.enum(['strict', 'lenient', 'disabled']).optional().default('strict');
+
 const createEditingStreamSchema = z.object({
-  prompt: z.string().trim().min(1, 'Editing prompt is required').max(4000),
-  images: z.array(z.string().trim().min(1)).max(2).default([]),
+  prompt: z.string().trim().min(1, 'Editing prompt is required').max(8192),
+  images: editingImagesSchema,
   enhance: z.boolean().optional().default(true),
-  moderation: z.enum(['strict', 'lenient', 'disabled']).optional().default('strict'),
+  resolution: z.enum(['720p', '1080p']).optional().default('720p'),
+  moderation: editingModerationSchema,
+});
+
+const recaptionSchema = z.object({
+  prompt: z.string().trim().min(1, 'Editing prompt is required').max(8192),
+  images: editingImagesSchema,
+  moderation: editingModerationSchema,
+});
+
+viduRouter.post('/recaption', async (req, res) => {
+  const parsed = recaptionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Invalid prompt enhancement payload',
+      code: 'VALIDATION_ERROR',
+      details: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+    });
+    return;
+  }
+
+  try {
+    const apiKeyOverride = req.header('x-vidu-api-key')?.trim();
+    const result = await recaptionEditingPrompt(parsed.data, apiKeyOverride);
+    res.status(200).json(result);
+  } catch (err) {
+    if (err instanceof ViduApiError) {
+      res.status(err.statusCode).json({
+        error: err.message,
+        code: err.code,
+        retryable: err.retryable,
+      });
+      return;
+    }
+    logger.error('vidu.routes', 'Unexpected error in recaption', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    res.status(500).json({
+      error: 'Unexpected server error enhancing the editing prompt',
+      code: 'INTERNAL_ERROR',
+    });
+  }
+});
+
+viduRouter.post('/resolve-editing-images', async (req, res) => {
+  const parsed = z.object({ images: editingImagesSchema }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Invalid editing image payload',
+      code: 'VALIDATION_ERROR',
+      details: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+    });
+    return;
+  }
+
+  try {
+    const images = await resolveEditingImages(parsed.data.images);
+    res.status(200).json({ images });
+  } catch (err) {
+    if (err instanceof ViduApiError) {
+      res.status(err.statusCode).json({
+        error: err.message,
+        code: err.code,
+        retryable: err.retryable,
+      });
+      return;
+    }
+    res.status(500).json({
+      error: 'Unexpected server error preparing editing images',
+      code: 'INTERNAL_ERROR',
+    });
+  }
 });
 
 viduRouter.post('/create-editing-stream', async (req, res) => {

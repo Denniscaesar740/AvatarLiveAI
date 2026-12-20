@@ -12,6 +12,7 @@ export interface CreateEditingStreamInput {
   prompt: string;
   images: string[];
   enhance?: boolean;
+  resolution?: '720p' | '1080p';
   moderation?: 'strict' | 'lenient' | 'disabled';
 }
 
@@ -95,6 +96,39 @@ export async function createLiveSession(
   }
 
   return data;
+}
+
+export async function enhanceEditingPrompt(input: {
+  prompt: string;
+  images: string[];
+  moderation?: 'strict' | 'lenient' | 'disabled';
+}): Promise<{ prompt: string }> {
+  const res = await fetch('/api/vidu/recaption', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getViduOverrideHeaders() },
+    body: JSON.stringify(input),
+  });
+  const data = await parseJsonOrThrow<{ prompt?: string }>(res);
+  if (!data.prompt?.trim()) {
+    throw new ViduClientError(
+      'Prompt enhancement returned an empty prompt',
+      'INVALID_SESSION_RESPONSE',
+      502,
+      false
+    );
+  }
+  return { prompt: data.prompt.trim() };
+}
+
+export async function resolveEditingImages(images: string[]): Promise<string[]> {
+  if (images.length === 0) return [];
+  const res = await fetch('/api/vidu/resolve-editing-images', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getViduOverrideHeaders() },
+    body: JSON.stringify({ images }),
+  });
+  const data = await parseJsonOrThrow<{ images?: string[] }>(res);
+  return Array.isArray(data.images) ? data.images : images;
 }
 
 export async function createEditingStreamSession(

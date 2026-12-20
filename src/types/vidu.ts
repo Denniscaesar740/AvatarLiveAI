@@ -74,11 +74,11 @@ export const ViduWsMessageType = {
 } as const;
 
 export interface ViduCreateEditingStreamRequest {
-  live_type: 'editing';
   model: typeof VIDU_MODEL;
   prompt: string;
   images: string[];
   enhance?: boolean;
+  resolution?: '720p' | '1080p';
   moderation?: 'strict' | 'lenient' | 'disabled';
 }
 

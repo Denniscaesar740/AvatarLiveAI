@@ -23,7 +23,9 @@ import { validateImageDimensions } from '@/lib/validation';
 import { extractStreamFromVideo, ObsStreamBroadcaster } from '@/services/obs-relay';
 import {
   createEditingStreamSession,
+  enhanceEditingPrompt,
   queryLiveSession,
+  resolveEditingImages,
   uploadReferenceImage,
 } from '@/services/vidu/vidu-client';
 import { ViduWebSocketService, type WsStatus } from '@/services/vidu/websocket.service';
@@ -63,6 +65,7 @@ export function CharacterReplacementPage() {
     'Replace the person in the live video with the character from the reference image while preserving natural movements, facial expressions, and background.'
   );
   const [enhance, setEnhance] = useState(true);
+  const [resolution, setResolution] = useState<'720p' | '1080p'>('720p');
   const [moderation, setModeration] = useState<'strict' | 'lenient' | 'disabled'>('strict');
 
   const { audioInputs, videoInputs, refreshDevices } = useMediaDevices();
@@ -76,6 +79,7 @@ export function CharacterReplacementPage() {
   const [durationSeconds, setDurationSeconds] = useState(0);
   const [telemetry, setTelemetry] = useState<RtcTelemetryStats | null>(null);
   const [copiedObsLink, setCopiedObsLink] = useState(false);
+  const [isEnhancing, setIsEnhancing] = useState(false);
   const broadcasterRef = useRef<ObsStreamBroadcaster | null>(null);
 
   const stopPreviewTracksOnly = useCallback(() => {
@@ -209,8 +213,7 @@ export function CharacterReplacementPage() {
       const uploaded = await uploadReferenceImage(file);
       setImageUrl(uploaded.url);
       if (phase === 'connected' && wsRef.current) {
-        setUpdateNotice('Switching live character...');
-        wsRef.current.sendEditingUpdate(prompt.trim(), [uploaded.url]);
+        await pushLiveEdit(prompt.trim(), [uploaded.url], enhance);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to upload image');
@@ -250,6 +253,7 @@ export function CharacterReplacementPage() {
         prompt: prompt.trim(),
         images: [imageUrl.trim()],
         enhance,
+        resolution,
         moderation,
       });
 
@@ -260,9 +264,22 @@ export function CharacterReplacementPage() {
       const ws = new ViduWebSocketService({
         onStatusChange: (s) => setWsStatus(s),
         onMessage: (msg) => {
-          if (msg.type === ViduWsMessageType.EDITING_UPDATE_ACK) {
-            setUpdateNotice('Live character transformation updated.');
+          if (msg.type !== ViduWsMessageType.EDITING_UPDATE_ACK) return;
+          const result = (
+            msg.payload as {
+              msg?: { success?: boolean; message?: string; code?: string };
+            }
+          )?.msg;
+          if (result?.success === false) {
+            setUpdateNotice(null);
+            setError(result.message || result.code || 'Live update was rejected.');
+            return;
           }
+          setUpdateNotice(
+            result?.success === true
+              ? 'Live character transformation updated.'
+              : 'Update sent. Waiting for Vidu to confirm it applied.'
+          );
         },
         onError: (err) => setError(err.message),
       });
@@ -315,10 +332,51 @@ export function CharacterReplacementPage() {
     }
   };
 
+  const pushLiveEdit = async (nextPrompt: string, nextImages: string[], nextEnhance: boolean) => {
+    if (!wsRef.current) return;
+    setError(null);
+    setUpdateNotice(
+      nextEnhance ? 'Updating live character with prompt enhancement...' : 'Updating live character...'
+    );
+    try {
+      const images = await resolveEditingImages(nextImages);
+      wsRef.current.sendEditingUpdate(nextPrompt, images, nextEnhance);
+    } catch (err) {
+      setUpdateNotice(null);
+      setError(err instanceof Error ? err.message : 'Failed to prepare the live update');
+    }
+  };
+
   const handleLiveUpdate = () => {
     if (!wsRef.current || phase !== 'connected') return;
-    setUpdateNotice('Updating live character...');
-    wsRef.current.sendEditingUpdate(prompt.trim(), imageUrl ? [imageUrl.trim()] : []);
+    void pushLiveEdit(prompt.trim(), imageUrl.trim() ? [imageUrl.trim()] : [], enhance);
+  };
+
+  const handleEnhancePrompt = async () => {
+    if (!prompt.trim()) {
+      setError('Enter a prompt before enhancing it.');
+      return;
+    }
+    setError(null);
+    setIsEnhancing(true);
+    try {
+      const result = await enhanceEditingPrompt({
+        prompt: prompt.trim(),
+        images: imageUrl.trim() ? [imageUrl.trim()] : [],
+        moderation,
+      });
+      setPrompt(result.prompt);
+      setEnhance(false);
+      if (phase === 'connected' && wsRef.current) {
+        await pushLiveEdit(result.prompt, imageUrl.trim() ? [imageUrl.trim()] : [], false);
+      } else {
+        setUpdateNotice('Prompt enhanced. It will be sent as written when the stream starts.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Prompt enhancement failed');
+    } finally {
+      setIsEnhancing(false);
+    }
   };
 
   const toggleMute = async () => {
@@ -478,22 +536,46 @@ export function CharacterReplacementPage() {
               />
             </div>
 
-            <div className="flex items-center justify-between text-xs text-zinc-300">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={enhance}
                   onChange={(e) => setEnhance(e.target.checked)}
-                  className="rounded border-zinc-700 bg-zinc-900 text-violet-500"
+                  disabled={isBusy || isEnhancing}
+                  className="rounded border-zinc-700 bg-zinc-900 text-violet-500 disabled:opacity-50"
                 />
                 Enhance prompt
               </label>
+              <button
+                type="button"
+                disabled={isBusy || isEnhancing || !prompt.trim()}
+                onClick={() => void handleEnhancePrompt()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+              >
+                {isEnhancing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+                )}
+                Enhance now
+              </button>
+              <select
+                value={resolution}
+                disabled={isLive || isBusy}
+                onChange={(e) => setResolution(e.target.value as '720p' | '1080p')}
+                className="rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 disabled:opacity-50"
+              >
+                <option value="720p">Resolution: 720p</option>
+                <option value="1080p">Resolution: 1080p</option>
+              </select>
               <select
                 value={moderation}
+                disabled={isLive || isBusy}
                 onChange={(e) =>
                   setModeration(e.target.value as 'strict' | 'lenient' | 'disabled')
                 }
-                className="rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300"
+                className="rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 disabled:opacity-50"
               >
                 <option value="strict">Moderation: Strict</option>
                 <option value="lenient">Moderation: Lenient</option>

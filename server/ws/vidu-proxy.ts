@@ -1,7 +1,43 @@
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { env, isViduConfigured, logger } from '../config/env.ts';
+import { viduAuthorizationValue } from '../services/vidu.service.ts';
 import { ViduWsMessageType, type ViduWsMessage } from '../../src/types/vidu.ts';
+
+/** Codes the WebSocket protocol forbids in a close frame (ws throws if they are sent). */
+const RESERVED_CLOSE_CODES = new Set([1004, 1005, 1006, 1015]);
+
+function normalizeCloseCode(code: number | undefined, fallback: number): number {
+  if (typeof code !== 'number' || !Number.isInteger(code)) return fallback;
+  if (code < 1000 || code > 4999 || RESERVED_CLOSE_CODES.has(code)) return fallback;
+  return code;
+}
+
+function normalizeCloseReason(reason: unknown): string {
+  const text =
+    typeof reason === 'string'
+      ? reason
+      : Buffer.isBuffer(reason) || reason instanceof Uint8Array
+        ? Buffer.from(reason).toString('utf8')
+        : '';
+  const buf = Buffer.from(text);
+  if (buf.length <= 123) return text;
+  return buf.subarray(0, 123).toString('utf8').replace(/\uFFFD$/, '');
+}
+
+function safeClose(socket: WebSocket, code: number | undefined, reason: unknown, fallbackCode: number): void {
+  if (socket.readyState !== WebSocket.OPEN && socket.readyState !== WebSocket.CONNECTING) {
+    return;
+  }
+  try {
+    socket.close(normalizeCloseCode(code, fallbackCode), normalizeCloseReason(reason));
+  } catch (err) {
+    logger.error('ws.proxy', 'Failed to close WebSocket cleanly', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    socket.terminate();
+  }
+}
 
 export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
   const wss = new WebSocketServer({ server, path: '/ws/vidu' });
@@ -14,7 +50,7 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
     const apiKeyOverride = reqUrl.searchParams.get('api_key')?.trim();
 
     if (!liveId) {
-      clientWs.close(1008, 'Missing live_id query parameter');
+      safeClose(clientWs, 1008, 'Missing live_id query parameter', 1008);
       return;
     }
 
@@ -38,7 +74,7 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
               })
             );
           } else if (msg.type === ViduWsMessageType.HANGUP) {
-            clientWs.close(1000, 'Mock hangup complete');
+            safeClose(clientWs, 1000, 'Mock hangup complete', 1000);
           }
         } catch {
           // Ignore malformed frames in mock mode
@@ -49,7 +85,7 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
 
     const effectiveApiKey = apiKeyOverride || (isViduConfigured() ? env.VIDU_API_KEY.trim() : '');
     if (!effectiveApiKey) {
-      clientWs.close(1011, 'VIDU_API_KEY is not configured on the server');
+      safeClose(clientWs, 1011, 'VIDU_API_KEY is not configured on the server', 1011);
       return;
     }
 
@@ -63,7 +99,7 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
 
     const upstreamWs = new WebSocket(upstreamUrl, {
       headers: {
-        Authorization: `Token ${effectiveApiKey}`,
+        Authorization: viduAuthorizationValue(effectiveApiKey, mode === 'editing' ? 'editing' : 'avatar'),
       },
     });
 
@@ -89,9 +125,12 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
         code,
         reason: reason.toString(),
       });
-      if (clientWs.readyState === WebSocket.OPEN) {
-        clientWs.close(code === 1005 ? 1000 : code, reason.toString());
-      }
+      const upstreamReason = reason.toString();
+      const forwardedReason =
+        upstreamReason ||
+        (code === 1006 ? 'Upstream connection closed abnormally' : '');
+      const fallback = code === 1000 || code === 1005 ? 1000 : 1011;
+      safeClose(clientWs, code, forwardedReason, fallback);
     });
 
     upstreamWs.on('unexpected-response', (_req, res) => {
@@ -106,10 +145,8 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
           statusCode: res.statusCode,
           body: body.slice(0, 500),
         });
-        if (clientWs.readyState === WebSocket.OPEN) {
-          const reason = `Vidu WS ${res.statusCode}: ${body.slice(0, 80)}`.slice(0, 120);
-          clientWs.close(1011, reason);
-        }
+        const reason = `Vidu WS ${res.statusCode}: ${body.slice(0, 80)}`.slice(0, 120);
+        safeClose(clientWs, 1011, reason, 1011);
       });
     });
 
@@ -118,9 +155,7 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
         liveId,
         error: err.message,
       });
-      if (clientWs.readyState === WebSocket.OPEN) {
-        clientWs.close(1011, err.message.slice(0, 120) || 'Upstream Vidu WebSocket error');
-      }
+      safeClose(clientWs, 1011, err.message.slice(0, 120) || 'Upstream Vidu WebSocket error', 1011);
     });
 
     clientWs.on('message', (data) => {
@@ -137,7 +172,7 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
         upstreamWs.readyState === WebSocket.OPEN ||
         upstreamWs.readyState === WebSocket.CONNECTING
       ) {
-        upstreamWs.close(1000, 'Client disconnected');
+        safeClose(upstreamWs, 1000, 'Client disconnected', 1000);
       }
     });
   });

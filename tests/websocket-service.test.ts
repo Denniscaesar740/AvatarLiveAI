@@ -104,4 +104,28 @@ describe('ViduWebSocketService', () => {
       'Duplicate WebSocket initialization prevented'
     );
   });
+
+  it('sends type 19 editing updates with prompt enhancement nested under payload.editing', async () => {
+    const wsService = new ViduWebSocketService();
+    const promise = wsService.connectAndInitialize('live_edit');
+    const socket = MockWebSocket.instances[0];
+    socket.triggerOpen();
+    socket.triggerMessage({
+      type: ViduWsMessageType.CONN_INIT_ACK,
+      live_id: 'live_edit',
+      seq_id: 1,
+      payload: { conn_init_ack: { success: true, conn_id: 'conn_1' } },
+    });
+    await promise;
+
+    wsService.sendEditingUpdate('Add neon light', ['https://example.com/a.png'], true);
+    const sent = JSON.parse(socket.sent[1]);
+    expect(sent.type).toBe(ViduWsMessageType.EDITING_UPDATE);
+    expect(sent.conn_id).toBe('conn_1');
+    expect(sent.payload.editing).toEqual({
+      prompt: 'Add neon light',
+      images: ['https://example.com/a.png'],
+      enhance: true,
+    });
+  });
 });

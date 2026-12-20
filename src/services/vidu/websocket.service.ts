@@ -206,7 +206,7 @@ export class ViduWebSocketService {
     });
   }
 
-  public sendEditingUpdate(prompt: string, images: string[] = []): void {
+  public sendEditingUpdate(prompt: string, images: string[] = [], enhance = true): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 
     const msg: ViduWsMessage = {
@@ -215,8 +215,11 @@ export class ViduWebSocketService {
       ...(this.connId ? { conn_id: this.connId } : {}),
       seq_id: this.nextSeqId(),
       payload: {
-        prompt,
-        images,
+        editing: {
+          prompt,
+          images,
+          enhance,
+        },
       },
     };
     this.ws.send(JSON.stringify(msg));

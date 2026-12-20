@@ -35,7 +35,17 @@ export interface CreateLiveSessionParams {
   enableRecording?: boolean;
 }
 
-function getAuthHeaders(apiKeyOverride?: string): Record<string, string> {
+/**
+ * Avatar APIs expect `Token vda_...`.
+ * S3 editing APIs expect the raw key (`vda_...`) with no Token prefix.
+ */
+export function viduAuthorizationValue(apiKey: string, product: 'avatar' | 'editing'): string {
+  const key = apiKey.trim().replace(/^token\s+/i, '');
+  if (product === 'editing') return key;
+  return `Token ${key}`;
+}
+
+function getAuthHeaders(apiKeyOverride?: string, product: 'avatar' | 'editing' = 'avatar'): Record<string, string> {
   const effectiveKey = apiKeyOverride?.trim() || env.VIDU_API_KEY.trim();
   if (!effectiveKey) {
     throw new ViduApiError(
@@ -47,9 +57,26 @@ function getAuthHeaders(apiKeyOverride?: string): Record<string, string> {
   }
 
   return {
-    Authorization: `Token ${effectiveKey}`,
+    Authorization: viduAuthorizationValue(effectiveKey, product),
     'Content-Type': 'application/json',
   };
+}
+
+function parseViduErrorBody(bodyText: string): { reason?: string; message?: string; traceId?: string } {
+  try {
+    const data = JSON.parse(bodyText) as {
+      reason?: unknown;
+      message?: unknown;
+      metadata?: { trace_id?: unknown };
+    };
+    return {
+      reason: typeof data.reason === 'string' ? data.reason : undefined,
+      message: typeof data.message === 'string' ? data.message : undefined,
+      traceId: typeof data.metadata?.trace_id === 'string' ? data.metadata.trace_id : undefined,
+    };
+  } catch {
+    return {};
+  }
 }
 
 function mapHttpError(status: number, bodyText: string): ViduApiError {
@@ -88,8 +115,13 @@ function mapHttpError(status: number, bodyText: string): ViduApiError {
     );
   }
   if (status >= 500) {
+    const parsed = parseViduErrorBody(bodyText);
+    const detail = [parsed.reason, parsed.message].filter(Boolean).join(': ');
+    const trace = parsed.traceId ? ` trace_id=${parsed.traceId}` : '';
     return new ViduApiError(
-      'Vidu service is temporarily unavailable.',
+      detail
+        ? `Vidu service is temporarily unavailable (${detail}).${trace}`
+        : `Vidu service is temporarily unavailable.${trace}`,
       502,
       'VIDU_UPSTREAM_UNAVAILABLE',
       true
@@ -268,7 +300,92 @@ export interface CreateEditingStreamParams {
   prompt: string;
   images: string[];
   enhance?: boolean;
+  resolution?: '720p' | '1080p';
   moderation?: 'strict' | 'lenient' | 'disabled';
+}
+
+export async function resolveEditingImages(images: string[]): Promise<string[]> {
+  return Promise.all(images.map((img) => resolveImageUriForVidu(img)));
+}
+
+export async function recaptionEditingPrompt(
+  params: {
+    prompt: string;
+    images: string[];
+    moderation?: 'strict' | 'lenient' | 'disabled';
+  },
+  apiKeyOverride?: string
+): Promise<{ prompt: string }> {
+  const resolvedImages = await resolveEditingImages(params.images);
+
+  if (env.VIDU_MOCK_MODE) {
+    logger.warn('vidu.service', 'Running in VIDU_MOCK_MODE — returning prompt unchanged');
+    return { prompt: params.prompt };
+  }
+
+  const requestBody = {
+    live_type: 'editing',
+    model: VIDU_MODEL,
+    scene: 'editing',
+    prompt: params.prompt,
+    images: resolvedImages,
+    moderation: params.moderation ?? 'strict',
+  };
+
+  const url = `${env.VIDU_BASE_URL.replace(/\/$/, '')}/live/v1/streams/recaption`;
+  logger.info('vidu.service', 'Requesting Vidu S3 prompt enhancement', {
+    url,
+    imageCount: resolvedImages.length,
+  });
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: getAuthHeaders(apiKeyOverride, 'editing'),
+      body: JSON.stringify(requestBody),
+      signal: controller.signal,
+    });
+
+    const rawText = await response.text();
+    if (!response.ok) {
+      logger.error('vidu.service', 'Vidu recaption failed', {
+        status: response.status,
+        body: rawText.slice(0, 500),
+      });
+      throw mapHttpError(response.status, rawText);
+    }
+
+    const data = JSON.parse(rawText) as { prompt?: unknown };
+    const prompt = typeof data.prompt === 'string' ? data.prompt.trim() : '';
+    if (!prompt) {
+      throw new ViduApiError(
+        'Vidu prompt enhancement returned an empty prompt',
+        502,
+        'VIDU_INVALID_RESPONSE',
+        false
+      );
+    }
+
+    return { prompt };
+  } catch (err) {
+    if (err instanceof ViduApiError) throw err;
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ViduApiError('Vidu prompt enhancement timed out', 504, 'VIDU_TIMEOUT', true);
+    }
+    const cause = err instanceof Error && 'cause' in err ? (err as { cause?: { code?: string; message?: string } }).cause : undefined;
+    const detail = cause?.code || cause?.message || (err instanceof Error ? err.message : 'Network error');
+    throw new ViduApiError(
+      `Failed to connect to ${env.VIDU_BASE_URL} (${detail}). Check your internet, VPN, or firewall.`,
+      502,
+      'VIDU_NETWORK_ERROR',
+      true
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export async function createEditingStreamSession(
@@ -280,11 +397,11 @@ export async function createEditingStreamSession(
   );
 
   const requestBody: ViduCreateEditingStreamRequest = {
-    live_type: 'editing',
     model: VIDU_MODEL,
     prompt: params.prompt,
     images: resolvedImages,
     enhance: params.enhance ?? true,
+    resolution: params.resolution ?? '720p',
     moderation: params.moderation ?? 'strict',
   };
 
@@ -301,7 +418,7 @@ export async function createEditingStreamSession(
   try {
     const response = await fetch(url, {
       method: 'POST',
-      headers: getAuthHeaders(apiKeyOverride),
+      headers: getAuthHeaders(apiKeyOverride, 'editing'),
       body: JSON.stringify(requestBody),
       signal: controller.signal,
     });
