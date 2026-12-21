@@ -106,6 +106,8 @@ export class ViduRtcService {
   private attachedRemoteUserId: string | null = null;
   private attachedRemoteEl: HTMLVideoElement | null = null;
   private telemetryTimer: ReturnType<typeof setInterval> | null = null;
+  private localPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+  private playbackTimer: ReturnType<typeof setInterval> | null = null;
   private muted = false;
   private volume = 1;
   private callbacks: RtcServiceCallbacks;
@@ -133,7 +135,10 @@ export class ViduRtcService {
 
   private attachRemoteView(userId: string, el: HTMLVideoElement): void {
     if (!this.engine) return;
-    if (this.attachedRemoteUserId === userId && this.attachedRemoteEl === el) {
+    el.autoplay = true;
+    el.playsInline = true;
+    if (this.attachedRemoteUserId === userId && this.attachedRemoteEl === el && el.srcObject) {
+      if (el.paused) void el.play().catch(() => undefined);
       return;
     }
     try {
@@ -142,12 +147,74 @@ export class ViduRtcService {
         engineAny.setRemoteViewConfig(el, userId, 1);
         this.attachedRemoteUserId = userId;
         this.attachedRemoteEl = el;
+        void el.play().catch(() => undefined);
       }
     } catch (err) {
       this.callbacks.onError?.(
         err instanceof Error ? err : new Error('Failed to attach remote avatar video')
       );
     }
+  }
+
+  private releaseDeadLocalPreview(): void {
+    const el = this.localVideoElement;
+    if (!el || !(el.srcObject instanceof MediaStream)) return;
+    const live = el.srcObject.getVideoTracks().some((track) => track.readyState === 'live');
+    if (live) return;
+    el.pause();
+    el.srcObject = null;
+  }
+
+  private async refreshLocalPreview(): Promise<void> {
+    const engine = this.engine as unknown as Record<string, (...args: unknown[]) => unknown> | null;
+    const el = this.localVideoElement;
+    if (!engine || !el) return;
+    el.muted = true;
+    el.autoplay = true;
+    el.playsInline = true;
+    try {
+      if (typeof engine.startPreview === 'function') {
+        await engine.startPreview();
+      }
+      if (el.paused) await el.play().catch(() => undefined);
+    } catch {
+      // The camera can still be reopening after the preview tracks were released.
+    }
+  }
+
+  private schedulePreviewRebind(): void {
+    if (this.localPreviewTimer) clearTimeout(this.localPreviewTimer);
+    // AliRTC drops the view about 100ms after opening the camera and leaves the last frame painted.
+    this.localPreviewTimer = setTimeout(() => {
+      this.localPreviewTimer = null;
+      void this.refreshLocalPreview();
+    }, 350);
+  }
+
+  private startPlaybackWatch(): void {
+    if (this.playbackTimer) clearInterval(this.playbackTimer);
+    this.playbackTimer = setInterval(() => {
+      const local = this.localVideoElement;
+      if (local) {
+        const stream = local.srcObject instanceof MediaStream ? local.srcObject : null;
+        const live = stream?.getVideoTracks().some((track) => track.readyState === 'live') ?? false;
+        if (!live) void this.refreshLocalPreview();
+        else if (local.paused) void local.play().catch(() => undefined);
+      }
+      const remote = this.remoteVideoElement;
+      if (remote?.paused && remote.srcObject) {
+        remote.autoplay = true;
+        remote.playsInline = true;
+        void remote.play().catch(() => undefined);
+      }
+    }, 1000);
+  }
+
+  private clearPlaybackTimers(): void {
+    if (this.localPreviewTimer) clearTimeout(this.localPreviewTimer);
+    if (this.playbackTimer) clearInterval(this.playbackTimer);
+    this.localPreviewTimer = null;
+    this.playbackTimer = null;
   }
 
   public async requestMicrophonePermission(deviceId?: string): Promise<MediaStream> {
@@ -311,6 +378,8 @@ export class ViduRtcService {
       for (const track of permStream.getTracks()) {
         track.stop();
       }
+      this.releaseDeadLocalPreview();
+      await new Promise((resolve) => setTimeout(resolve, 200));
     } catch (err) {
       if (err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
         throw new Error('Camera/microphone permission was denied. Please allow access to use Character Replacement.');
@@ -329,14 +398,20 @@ export class ViduRtcService {
       await engineAny.setCurrentCamera(videoDeviceId);
     }
 
+    this.releaseDeadLocalPreview();
+    if (this.localVideoElement) {
+      this.localVideoElement.muted = true;
+      this.localVideoElement.autoplay = true;
+      this.localVideoElement.playsInline = true;
+    }
     if (this.localVideoElement && typeof engineAny.setLocalViewConfig === 'function') {
       await engineAny.setLocalViewConfig(this.localVideoElement, 1);
     }
-    if (typeof engineAny.enableLocalVideo === 'function') {
-      await engineAny.enableLocalVideo(true);
-    }
     if (typeof engineAny.startPreview === 'function') {
       await engineAny.startPreview();
+      this.schedulePreviewRebind();
+    } else if (typeof engineAny.enableLocalVideo === 'function') {
+      await engineAny.enableLocalVideo(true);
     }
 
     if (typeof engineAny.on === 'function') {
@@ -397,6 +472,10 @@ export class ViduRtcService {
 
       engineAny.on('remoteVideoAutoPlayFail', (userId: string, track: number) => {
         console.warn('[ViduRTC] remoteVideoAutoPlayFail:', userId, track);
+        if (this.remoteVideoElement) {
+          this.remoteVideoElement.muted = true;
+          void this.remoteVideoElement.play().catch(() => undefined);
+        }
         if (typeof engineAny.resumeRemoteMediaStream === 'function') {
           engineAny.resumeRemoteMediaStream(userId, track);
         }
@@ -432,6 +511,8 @@ export class ViduRtcService {
     if (typeof engineAny.joinChannel === 'function') {
       await engineAny.joinChannel(authInfoOrToken, userName);
       this.startTelemetryPolling();
+      this.startPlaybackWatch();
+      this.schedulePreviewRebind();
     } else {
       throw new Error('AliRtcEngine.joinChannel is unavailable in the loaded SDK');
     }
@@ -539,6 +620,7 @@ export class ViduRtcService {
   }
 
   public async disconnect(): Promise<void> {
+    this.clearPlaybackTimers();
     this.stopTelemetryPolling();
     if (this.localMicStream) {
       for (const track of this.localMicStream.getTracks()) {

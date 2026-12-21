@@ -99,6 +99,14 @@ export function CharacterReplacementPage() {
       }
       previewStreamRef.current = null;
     }
+    const local = localVideoRef.current;
+    if (local && local.srcObject instanceof MediaStream) {
+      const live = local.srcObject.getVideoTracks().some((track) => track.readyState === 'live');
+      if (!live) {
+        local.pause();
+        local.srcObject = null;
+      }
+    }
   }, []);
 
   const stopPreviewCamera = useCallback(() => {
@@ -676,6 +684,8 @@ export function CharacterReplacementPage() {
               {/* Main Transformed Output Video (when live and remote stream ready) */}
               <video
                 ref={remoteVideoRef}
+                autoPlay
+                muted
                 playsInline
                 className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${isLive && remoteVideoReady ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none'
                   }`}
@@ -684,6 +694,7 @@ export function CharacterReplacementPage() {
               {/* Local Hardware Camera Feed (Full stage during preview/connecting; PiP corner once transformed output arrives) */}
               <video
                 ref={localVideoRef}
+                autoPlay
                 muted
                 playsInline
                 className={

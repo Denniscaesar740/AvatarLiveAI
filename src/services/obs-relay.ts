@@ -35,38 +35,38 @@ export function obsOutputUrl(roomId: string): string {
   return `${window.location.origin}/obs-output?room=${roomId}`;
 }
 
-const capturedStreams = new WeakMap<HTMLVideoElement, MediaStream>();
+let recordingSource: MediaStream | null = null;
+let recordingClone: MediaStream | null = null;
+
+function streamForRecording(stream: MediaStream): MediaStream {
+  const sourceLive = stream.getVideoTracks().some((track) => track.readyState === 'live');
+  if (!sourceLive) return stream;
+  const cloneLive = recordingClone?.getVideoTracks().some((track) => track.readyState === 'live');
+  if (recordingSource === stream && recordingClone && cloneLive) return recordingClone;
+
+  if (recordingClone) {
+    for (const track of recordingClone.getTracks()) track.stop();
+  }
+  const clone = new MediaStream();
+  for (const track of stream.getTracks()) {
+    if (track.readyState !== 'live') continue;
+    try {
+      clone.addTrack(track.clone());
+    } catch {
+      clone.addTrack(track);
+    }
+  }
+  if (!clone.getVideoTracks().some((track) => track.readyState === 'live')) return stream;
+  recordingSource = stream;
+  recordingClone = clone;
+  return clone;
+}
 
 export function extractStreamFromVideo(video: HTMLVideoElement | null): MediaStream | null {
-  if (!video) return null;
-
-  if (video.srcObject instanceof MediaStream) {
-    const liveVideo = video.srcObject.getVideoTracks().some((track) => track.readyState === 'live');
-    if (liveVideo) return video.srcObject;
-  }
-
-  if (video.videoWidth === 0 || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-    return null;
-  }
-
-  const withCapture = video as HTMLVideoElement & {
-    captureStream?: () => MediaStream;
-    mozCaptureStream?: () => MediaStream;
-  };
-  const cached = capturedStreams.get(video);
-  const cachedTrack = cached?.getVideoTracks().find((track) => track.readyState === 'live');
-  if (cached && cachedTrack && !cachedTrack.muted) return cached;
-
-  const captured =
-    typeof withCapture.captureStream === 'function'
-      ? withCapture.captureStream()
-      : typeof withCapture.mozCaptureStream === 'function'
-        ? withCapture.mozCaptureStream()
-        : null;
-
-  if (!captured || captured.getVideoTracks().length === 0) return null;
-  capturedStreams.set(video, captured);
-  return captured;
+  if (!video || !(video.srcObject instanceof MediaStream)) return null;
+  const liveVideo = video.srcObject.getVideoTracks().some((track) => track.readyState === 'live');
+  if (!liveVideo) return null;
+  return streamForRecording(video.srcObject);
 }
 
 function streamSignature(stream: MediaStream | null): string | null {
