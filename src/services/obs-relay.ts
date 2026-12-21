@@ -255,16 +255,15 @@ export class ObsStreamBroadcaster {
     if (this.viewerIds.size === 0 || this.ws?.readyState !== WebSocket.OPEN) return;
     const { stream, hint } = this.readOffer();
     const signature = streamSignature(stream);
-    const full = signature ? `${signature}|${hint}` : null;
-    if (!stream || !full) {
+    if (!stream || !signature) {
       if (this.recorder) this.stopRecorder(true);
       return;
     }
     // The transformed frame is not paintable yet. Keep the previous picture
     // until the video element actually has a size, then start a fresh recording.
     if (hint === '0x0') return;
-    if (full === this.activeSignature && this.recorder?.state === 'recording') return;
-    this.startRecorder(stream, full);
+    if (signature === this.activeSignature && this.recorder?.state === 'recording') return;
+    this.startRecorder(stream, signature);
   }
 
   private startRecorder(stream: MediaStream, signature: string): void {
@@ -277,7 +276,11 @@ export class ObsStreamBroadcaster {
 
     let recorder: MediaRecorder;
     try {
-      recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2_500_000 });
+      recorder = new MediaRecorder(stream, {
+        mimeType: mime,
+        videoBitsPerSecond: 1_200_000,
+        audioBitsPerSecond: 64_000,
+      });
     } catch {
       this.activeSignature = null;
       return;
@@ -294,7 +297,7 @@ export class ObsStreamBroadcaster {
       if (this.generation !== generation) return;
       this.activeSignature = null;
     };
-    recorder.start(200);
+    recorder.start(100);
     this.recorder = recorder;
   }
 
@@ -445,7 +448,7 @@ export class ObsStreamReceiver {
     if (this.onReplaceVideo) {
       this.onReplaceVideo();
       if (this.mountTimer) clearTimeout(this.mountTimer);
-      this.mountTimer = setTimeout(() => this.mountVideo(generation), 250);
+      this.mountTimer = setTimeout(() => this.mountVideo(generation), 40);
       return;
     }
     this.mountVideo(generation);
@@ -504,6 +507,7 @@ export class ObsStreamReceiver {
           /* default segments mode still plays a fresh recorder */
         }
         sourceBuffer.addEventListener('updateend', () => {
+          this.catchUp();
           this.flush(generation);
           const current = this.getVideo();
           if (current?.paused) {
@@ -530,8 +534,31 @@ export class ObsStreamReceiver {
       this.queue = [];
     }
     this.queue.push(buffer);
-    if (this.queue.length > 40) this.queue.splice(0, this.queue.length - 40);
+    if (this.queue.length > 5) this.queue.splice(0, this.queue.length - 5);
     this.flush(generation);
+  }
+
+  private catchUp(): void {
+    const video = this.getVideo();
+    const sourceBuffer = this.sourceBuffer;
+    if (!video || !sourceBuffer || sourceBuffer.updating || video.buffered.length === 0) return;
+    const start = video.buffered.start(0);
+    const end = video.buffered.end(video.buffered.length - 1);
+    const lag = end - video.currentTime;
+    if (lag > 0.3) {
+      try {
+        video.currentTime = Math.max(0, end - 0.08);
+      } catch {
+        // Seek can fail while the element is still opening.
+      }
+    }
+    if (end - start > 1.5) {
+      try {
+        sourceBuffer.remove(start, Math.max(start, end - 0.8));
+      } catch {
+        // The buffer is already being updated.
+      }
+    }
   }
 
   private flush(generation: number): void {
