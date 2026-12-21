@@ -1,5 +1,4 @@
-const ROOM_KEY = 'vidu-obs-room-id';
-const ROOM_RE = /^[a-f0-9]{32}$/;
+export const OBS_SHARED_ROOM_ID = '00000000000000000000000000000001';
 
 type ControlMessage =
   | { type: 'viewer-joined'; viewerId: string }
@@ -15,24 +14,8 @@ export interface ObsStreamOffer {
   hint?: string;
 }
 
-export function isObsRoomId(value: string | null | undefined): value is string {
-  return typeof value === 'string' && ROOM_RE.test(value);
-}
-
-export function getOrCreateObsRoomId(): string {
-  try {
-    const existing = localStorage.getItem(ROOM_KEY);
-    if (isObsRoomId(existing)) return existing;
-    const created = crypto.randomUUID().replace(/-/g, '');
-    localStorage.setItem(ROOM_KEY, created);
-    return created;
-  } catch {
-    return crypto.randomUUID().replace(/-/g, '');
-  }
-}
-
-export function obsOutputUrl(roomId: string): string {
-  return `${window.location.origin}/obs-output?room=${roomId}`;
+export function obsOutputUrl(): string {
+  return `${window.location.origin}/obs-output`;
 }
 
 let recordingSource: MediaStream | null = null;

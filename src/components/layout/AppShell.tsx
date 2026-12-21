@@ -12,6 +12,7 @@ import {
 
 interface AppShellProps {
   children: ReactNode;
+  wide?: boolean;
 }
 
 const navItems = [
@@ -23,7 +24,7 @@ const navItems = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
-export function AppShell({ children }: AppShellProps) {
+export function AppShell({ children, wide = false }: AppShellProps) {
   const location = useLocation();
 
   return (
@@ -77,7 +78,11 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Main Content */}
       <main className="flex-1 min-w-0 flex flex-col">
-        <div className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <div
+          className={`flex-1 p-4 sm:p-6 lg:p-6 w-full mx-auto ${
+            wide ? 'max-w-[1680px]' : 'max-w-7xl'
+          }`}
+        >
           {children}
         </div>
       </main>

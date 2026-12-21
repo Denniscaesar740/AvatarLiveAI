@@ -22,7 +22,7 @@ import { useMediaDevices } from '@/hooks/use-media-stream';
 import { validateImageDimensions } from '@/lib/validation';
 import {
   extractStreamFromVideo,
-  getOrCreateObsRoomId,
+  OBS_SHARED_ROOM_ID,
   obsOutputUrl,
   ObsStreamBroadcaster,
 } from '@/services/obs-relay';
@@ -85,7 +85,6 @@ export function CharacterReplacementPage() {
   const [telemetry, setTelemetry] = useState<RtcTelemetryStats | null>(null);
   const [copiedObsLink, setCopiedObsLink] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
-  const [obsRoomId] = useState(() => getOrCreateObsRoomId());
   const broadcasterRef = useRef<ObsStreamBroadcaster | null>(null);
   const remoteReadyRef = useRef(false);
   const previewOnRef = useRef(false);
@@ -204,7 +203,7 @@ export function CharacterReplacementPage() {
       const { width, height } = track.getSettings();
       return { stream, hint: width && height ? `${width}x${height}` : 'camera' };
     };
-    const broadcaster = new ObsStreamBroadcaster(obsRoomId, () => {
+    const broadcaster = new ObsStreamBroadcaster(OBS_SHARED_ROOM_ID, () => {
       if (remoteReadyRef.current) {
         const remote = offerFrom(remoteVideoRef.current);
         if (remote && remote.hint !== '0x0') return remote;
@@ -238,7 +237,7 @@ export function CharacterReplacementPage() {
       broadcaster.stop();
       broadcasterRef.current = null;
     };
-  }, [obsRoomId]);
+  }, []);
 
   useEffect(() => {
     broadcasterRef.current?.notifyStreamUpdated();
@@ -447,7 +446,7 @@ export function CharacterReplacementPage() {
     setCameraEnabled(next);
   };
 
-  const obsUrl = obsOutputUrl(obsRoomId);
+  const obsUrl = obsOutputUrl();
 
   const handleCopyObsLink = async () => {
     await navigator.clipboard.writeText(obsUrl);
@@ -468,7 +467,7 @@ export function CharacterReplacementPage() {
   const isLive = phase === 'connected';
 
   return (
-    <AppShell>
+    <AppShell wide>
       <div className="space-y-5">
         {error && (
           <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200 flex items-start gap-2.5">
@@ -485,7 +484,7 @@ export function CharacterReplacementPage() {
 
         <div className="grid lg:grid-cols-12 gap-6 items-start">
           {/* Left Panel: Real-time Editing (Reference Image & Controls) */}
-          <div className="lg:col-span-4 rounded-2xl border border-zinc-800/80 bg-zinc-950/90 p-5 space-y-4">
+          <div className="lg:col-span-3 rounded-2xl border border-zinc-800/80 bg-zinc-950/90 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h1 className="text-lg font-bold text-white">Real-time Editing</h1>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30">
@@ -679,8 +678,8 @@ export function CharacterReplacementPage() {
           </div>
 
           {/* Right Main Stage: Choose an input / Live Camera & Transformed Output */}
-          <div className="lg:col-span-8 space-y-4">
-            <div className="relative rounded-2xl border border-zinc-800/90 bg-zinc-950 aspect-video overflow-hidden flex items-center justify-center shadow-2xl">
+          <div className="lg:col-span-9 space-y-4">
+            <div className="relative rounded-2xl border border-zinc-800/90 bg-zinc-950 h-[min(82vh,980px)] min-h-[560px] overflow-hidden flex items-center justify-center shadow-2xl">
               {/* Main Transformed Output Video (when live and remote stream ready) */}
               <video
                 ref={remoteVideoRef}
@@ -691,7 +690,7 @@ export function CharacterReplacementPage() {
                   }`}
               />
 
-              {/* Local Hardware Camera Feed (Full stage during preview/connecting; PiP corner once transformed output arrives) */}
+              {/* Local camera fills the stage until the transformed feed arrives, then stays off-screen */}
               <video
                 ref={localVideoRef}
                 autoPlay
@@ -699,7 +698,7 @@ export function CharacterReplacementPage() {
                 playsInline
                 className={
                   isLive && remoteVideoReady
-                    ? 'absolute bottom-4 right-4 z-20 w-44 aspect-video rounded-xl object-cover scale-x-[-1] border border-white/20 shadow-xl'
+                    ? 'hidden'
                     : `absolute inset-0 w-full h-full object-cover scale-x-[-1] transition-opacity duration-200 ${cameraPreviewOn || isLive ? 'opacity-100' : 'opacity-0 pointer-events-none'
                     }`
                 }
@@ -902,7 +901,7 @@ export function CharacterReplacementPage() {
               </div>
             </div>
             <p className="px-1 text-[11px] font-mono text-zinc-500 truncate" title={obsUrl}>
-              Personal OBS Browser Source: {obsUrl}
+              OBS Browser Source: {obsUrl}
             </p>
           </div>
         </div>
