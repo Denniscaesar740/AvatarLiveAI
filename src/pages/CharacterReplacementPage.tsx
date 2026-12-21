@@ -20,7 +20,12 @@ import {
 import { AppShell } from '@/components/layout/AppShell';
 import { useMediaDevices } from '@/hooks/use-media-stream';
 import { validateImageDimensions } from '@/lib/validation';
-import { extractStreamFromVideo, ObsStreamBroadcaster } from '@/services/obs-relay';
+import {
+  extractStreamFromVideo,
+  getOrCreateObsRoomId,
+  obsOutputUrl,
+  ObsStreamBroadcaster,
+} from '@/services/obs-relay';
 import {
   createEditingStreamSession,
   enhanceEditingPrompt,
@@ -80,7 +85,12 @@ export function CharacterReplacementPage() {
   const [telemetry, setTelemetry] = useState<RtcTelemetryStats | null>(null);
   const [copiedObsLink, setCopiedObsLink] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
+  const [obsRoomId] = useState(() => getOrCreateObsRoomId());
   const broadcasterRef = useRef<ObsStreamBroadcaster | null>(null);
+  const remoteReadyRef = useRef(false);
+  const previewOnRef = useRef(false);
+  remoteReadyRef.current = remoteVideoReady;
+  previewOnRef.current = cameraPreviewOn;
 
   const stopPreviewTracksOnly = useCallback(() => {
     if (previewStreamRef.current) {
@@ -175,22 +185,55 @@ export function CharacterReplacementPage() {
   }, [phase]);
 
   useEffect(() => {
-    const broadcaster = new ObsStreamBroadcaster(() => {
-      const target = remoteVideoReady ? remoteVideoRef.current : localVideoRef.current;
-      return extractStreamFromVideo(target);
+    const offerFrom = (video: HTMLVideoElement | null) => {
+      const stream = extractStreamFromVideo(video);
+      if (!stream || !video) return null;
+      return { stream, hint: `${video.videoWidth}x${video.videoHeight}` };
+    };
+    const offerFromCamera = (stream: MediaStream | null) => {
+      const track = stream?.getVideoTracks().find((item) => item.readyState === 'live' && item.enabled);
+      if (!stream || !track) return null;
+      const { width, height } = track.getSettings();
+      return { stream, hint: width && height ? `${width}x${height}` : 'camera' };
+    };
+    const broadcaster = new ObsStreamBroadcaster(obsRoomId, () => {
+      if (remoteReadyRef.current) {
+        const remote = offerFrom(remoteVideoRef.current);
+        if (remote && remote.hint !== '0x0') return remote;
+      }
+      const preview = offerFromCamera(previewStreamRef.current);
+      if (previewOnRef.current && preview) return preview;
+      const local = offerFrom(localVideoRef.current);
+      if (local && local.hint !== '0x0') return local;
+      return preview;
     });
     broadcaster.start();
     broadcasterRef.current = broadcaster;
+
+    const push = () => broadcaster.notifyStreamUpdated();
+    const remote = remoteVideoRef.current;
+    const local = localVideoRef.current;
+    remote?.addEventListener('playing', push);
+    remote?.addEventListener('loadeddata', push);
+    remote?.addEventListener('resize', push);
+    local?.addEventListener('playing', push);
+    local?.addEventListener('loadeddata', push);
+    local?.addEventListener('resize', push);
+
     return () => {
+      remote?.removeEventListener('playing', push);
+      remote?.removeEventListener('loadeddata', push);
+      remote?.removeEventListener('resize', push);
+      local?.removeEventListener('playing', push);
+      local?.removeEventListener('loadeddata', push);
+      local?.removeEventListener('resize', push);
       broadcaster.stop();
       broadcasterRef.current = null;
     };
-  }, [remoteVideoReady]);
+  }, [obsRoomId]);
 
   useEffect(() => {
-    if (remoteVideoReady || cameraPreviewOn) {
-      void broadcasterRef.current?.notifyStreamUpdated();
-    }
+    broadcasterRef.current?.notifyStreamUpdated();
   }, [remoteVideoReady, cameraPreviewOn]);
 
   useEffect(() => {
@@ -396,9 +439,10 @@ export function CharacterReplacementPage() {
     setCameraEnabled(next);
   };
 
+  const obsUrl = obsOutputUrl(obsRoomId);
+
   const handleCopyObsLink = async () => {
-    const url = `${window.location.origin}/obs-output`;
-    await navigator.clipboard.writeText(url);
+    await navigator.clipboard.writeText(obsUrl);
     setCopiedObsLink(true);
     setTimeout(() => setCopiedObsLink(false), 2500);
   };
@@ -846,6 +890,9 @@ export function CharacterReplacementPage() {
                 )}
               </div>
             </div>
+            <p className="px-1 text-[11px] font-mono text-zinc-500 truncate" title={obsUrl}>
+              Personal OBS Browser Source: {obsUrl}
+            </p>
           </div>
         </div>
       </div>

@@ -1,13 +1,35 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Duplex } from 'node:stream';
 import express from 'express';
 import cors from 'cors';
+import type { WebSocketServer } from 'ws';
 import { env, logger } from './config/env.ts';
 import { viduRouter } from './routes/vidu.routes.ts';
 import { uploadRouter } from './routes/upload.routes.ts';
 import { ensureUploadsDir, UPLOADS_DIR } from './services/storage.service.ts';
 import { attachViduWebSocketProxy } from './ws/vidu-proxy.ts';
+import { attachObsRelay } from './ws/obs-relay.ts';
+
+function routeWebSockets(
+  server: http.Server,
+  routes: { path: string; wss: WebSocketServer }[]
+): void {
+  server.on('upgrade', (req, socket: Duplex, head) => {
+    const raw = req.url || '/';
+    const query = raw.indexOf('?');
+    const pathname = query === -1 ? raw : raw.slice(0, query);
+    const route = routes.find((item) => item.path === pathname);
+    if (!route) {
+      socket.destroy();
+      return;
+    }
+    route.wss.handleUpgrade(req, socket, head, (ws) => {
+      route.wss.emit('connection', ws, req);
+    });
+  });
+}
 
 export async function createAppServer() {
   await ensureUploadsDir();
@@ -50,7 +72,10 @@ export async function createAppServer() {
   );
 
   const server = http.createServer(app);
-  attachViduWebSocketProxy(server);
+  routeWebSockets(server, [
+    { path: '/ws/vidu', wss: attachViduWebSocketProxy() },
+    { path: '/ws/obs', wss: attachObsRelay() },
+  ]);
 
   return { app, server };
 }

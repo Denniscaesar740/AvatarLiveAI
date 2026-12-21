@@ -1,4 +1,3 @@
-import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { env, isViduConfigured, logger } from '../config/env.ts';
 import { viduAuthorizationValue } from '../services/vidu.service.ts';
@@ -39,8 +38,8 @@ function safeClose(socket: WebSocket, code: number | undefined, reason: unknown,
   }
 }
 
-export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
-  const wss = new WebSocketServer({ server, path: '/ws/vidu' });
+export function attachViduWebSocketProxy(): WebSocketServer {
+  const wss = new WebSocketServer({ noServer: true });
 
   wss.on('connection', (clientWs, req) => {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
