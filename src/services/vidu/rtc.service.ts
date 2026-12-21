@@ -177,30 +177,8 @@ export class ViduRtcService {
         await engine.startPreview();
       }
       if (el.paused) await el.play().catch(() => undefined);
-      await this.preferSmoothCamera();
     } catch {
       // The camera can still be reopening after the preview tracks were released.
-    }
-  }
-
-  private async preferSmoothCamera(): Promise<void> {
-    const stream = this.localVideoElement?.srcObject;
-    if (!(stream instanceof MediaStream)) return;
-    const track = stream.getVideoTracks().find((item) => item.readyState === 'live');
-    if (!track) return;
-    track.contentHint = 'motion';
-    try {
-      await track.applyConstraints({
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30, min: 24 },
-      });
-    } catch {
-      try {
-        await track.applyConstraints({ frameRate: { ideal: 30 } });
-      } catch {
-        // The camera cannot raise its frame rate.
-      }
     }
   }
 
@@ -418,21 +396,6 @@ export class ViduRtcService {
     }
     if (videoDeviceId && typeof engineAny.setCurrentCamera === 'function') {
       await engineAny.setCurrentCamera(videoDeviceId);
-    }
-    if (typeof engineAny.setCameraCapturerConfiguration === 'function') {
-      try {
-        await engineAny.setCameraCapturerConfiguration({
-          width: 1280,
-          height: 720,
-          frameRate: 30,
-          maxSendFrameRate: 30,
-        });
-      } catch {
-        // Preview still starts, then the live track is raised to 30 fps.
-      }
-    }
-    if (typeof engineAny.setRemoteDefaultVideoStreamType === 'function') {
-      engineAny.setRemoteDefaultVideoStreamType(1);
     }
 
     this.releaseDeadLocalPreview();
