@@ -55,7 +55,7 @@ export function extractStreamFromVideo(video: HTMLVideoElement | null): MediaStr
   };
   const cached = capturedStreams.get(video);
   const cachedTrack = cached?.getVideoTracks().find((track) => track.readyState === 'live');
-  if (cachedTrack && !cachedTrack.muted) return cached;
+  if (cached && cachedTrack && !cachedTrack.muted) return cached;
 
   const captured =
     typeof withCapture.captureStream === 'function'
